@@ -2,69 +2,73 @@
 
 ## Links
 
-- **GitHub repository:** <public repo URL>   <!-- fill in after you push -->
-- **Live application:** <deployed URL>   <!-- fill in after you deploy -->
+- **GitHub repository:** https://github.com/GarimaSharma1811/project-task-tracker
+- **Live application:** https://project-task-tracker-9duo.onrender.com
 
 ## Notes for the reviewer
 
-- **Free-tier host:** the app sleeps when idle and the first request can take up to a minute to wake it. The database is a SQLite
-  file on an ephemeral disk, so it is **re-created and re-seeded with demo data** whenever the instance restarts. Anything you
-  create during review may disappear after a sleep; that is a known trade-off (`docs/architecture.md`, `docs/decisions.md` #1).
-- **Run it locally** (Node 20+): `npm install && npm start`, then open http://localhost:3000. An empty database is seeded automatically on first start.
-  `npm run seed` resets and reseeds; `npm test` runs the API test suite (13 tests, real SQLite, no mocks).
-- **Where to look first:** `server/lib/tasks.js` (all task rules), `server/lib/query.js` (search/filter/bulk/CSV), `server/db.js` (constraints and triggers), `docs/decisions.md`.
-- **How this was built:** the first version was generated with an AI assistant and then verified by running it; see `docs/ai-prompts.md` for the honest account, including what came out wrong.
+- **Hosting:** The application is deployed on Render's free web service. The instance spins down after inactivity, so the first request may take around 50 seconds or longer to wake up.
+- **Database:** The application uses SQLite. The free hosting filesystem is ephemeral, so the database may be recreated and reseeded with demo data after an instance restart or redeployment. Data created during review may not persist.
+- **Run locally** (Node.js 22): `npm install && npm start`, then open http://localhost:3000. An empty database is seeded automatically on first start. `npm run seed` resets and reseeds the database; `npm test` runs the API test suite.
+- **Where to look first:**
+  - `server/lib/tasks.js` – task business rules.
+  - `server/lib/query.js` – search, filtering, bulk operations and CSV export.
+  - `server/db.js` – database constraints and triggers.
+  - `docs/decisions.md` – key technical decisions.
+- **How this was built:** The initial implementation was generated with AI assistance and subsequently modified, debugged and tested. See `docs/ai-prompts.md` for the AI usage disclosure and prompt summaries.
 
 ## Demo credentials
 
-Every seeded account uses the password `Demo@1234` (change it with the `DEMO_PASSWORD` env var).
+Every seeded account uses the password `Demo@1234` (change it using the `DEMO_PASSWORD` environment variable).
 
 | Role | Email | Password |
-|------|-------|----------|
+|---|---|---|
 | Manager | manager@demo.test | Demo@1234 |
 | Manager (second) | manager2@demo.test | Demo@1234 |
-| Member (in WEB, APP, SUP; **not** ERP, good for testing visibility) | member@demo.test | Demo@1234 |
-| Member (busiest person; has overdue alerts) | karan@demo.test | Demo@1234 |
+| Member (assigned to WEB, APP and SUP; not ERP) | member@demo.test | Demo@1234 |
+| Member (has overdue alerts) | karan@demo.test | Demo@1234 |
 
-## Stack
+## Technology stack
 
-| Layer | What you used | Why |
-|-------|---------------|-----|
-| Frontend | Plain JavaScript SPA (no framework or build step), hand-written CSS, inline SVG chart | The UI only renders and sends intents; no build pipeline to break, and text is inserted with `textContent` so user content cannot inject markup |
-| Backend | Node.js 22 + Express 4 | Small, familiar, synchronous DB driver keeps transaction code simple |
-| Database | SQLite (`better-sqlite3`) | Relational integrity, transactions and triggers (append-only timeline) with zero infrastructure; trade-offs in `docs/schema.md` |
-| Hosting | One Render free web service (`render.yaml`) serving API + UI | One deploy target, same-origin cookies, no CORS |
+| Layer | Technology | Reason |
+|---|---|---|
+| Frontend | Vanilla JavaScript, HTML and CSS, inline SVG charts | Lightweight single-page application without a frontend build pipeline. |
+| Backend | Node.js 22, Express 4 | Simple REST API and server-side business logic. |
+| Database | SQLite with `better-sqlite3` | Relational integrity, transactions and database triggers without requiring a separate database server. |
+| Authentication | bcryptjs and HTTP-only session cookies | Password hashing and session-based authentication. |
+| Hosting | Render | Single web service serving both the API and frontend. |
 
 ## Goal checklist
 
-| # | Goal | Status | Notes |
-|---|------|--------|-------|
-| 1 | Accounts and roles | Done | Email/password (bcrypt), httpOnly session cookie, role read from the DB per request. Manager-only actions are checked on the server and covered by tests. Members see only their projects (404 otherwise). **Partial point:** no UI to create users; accounts are seeded. |
-| 2 | Projects | Done | Create/edit (key immutable by design), archive/restore, hidden from default views, data kept; archived projects are read-only. |
-| 3 | Tasks inside projects | Done | Title, description, priority, optional due date, multiple same-project blockers (with cycle check). Create/edit/delete (delete is manager-only and soft). |
-| 4 | Lifecycle with rules | Done | One state machine used by single edits, bulk, and UI. Illegal jumps and Done-with-open-blockers return 422 with a reason; UI shows only legal moves. Reopen goes to In Progress. |
-| 5 | Assignment | Done | Many-to-many, members only; removing a project member unassigns them and logs it; "My tasks" page. |
-| 6 | Finding things | Done | Search, filters (project, status, assignee, priority, overdue), sort (due/priority/updated), pagination with total, all in SQL. |
-| 7 | Bulk actions | Done | Status move, add/remove assignee, set due date; per-task success/rejection report; CSV export of the filtered list (formula-injection safe). |
-| 8 | Dashboard | Done | Open / overdue / due this week / completed this week, by status, by assignee, 8-week completion chart. "This week" = Monday to Sunday. |
-| 9 | Immutable history | Done | Created, every field change (old and new, actor), assignments, comments. Database triggers reject edits and deletes. |
-| 10 | Overdue alerts | Done | Badge + page; per-person dismissal that automatically reappears when the due date changes. Alerts are for tasks assigned to you (see decision 5). |
-
-Not verified: the live deployment (I could not deploy from the build environment), so fill in the live link only after you have deployed and clicked through it.
+| # | Goal | Status | Implementation |
+|---|---|---|---|
+| 1 | Accounts and roles | Done | Email/password authentication, password hashing, HTTP-only session cookie and role-based authorization. Manager-only operations are enforced on the server. Members can access only their permitted projects. User accounts are seeded rather than created through the UI. |
+| 2 | Projects | Done | Create, edit, archive and restore projects. Project keys remain immutable. Archived projects are hidden from default views and are read-only. |
+| 3 | Tasks inside projects | Done | Create, edit and soft-delete tasks. Tasks support titles, descriptions, priorities, optional due dates and multiple blockers. Blocker cycles are checked. |
+| 4 | Task lifecycle | Done | Centralized state-transition rules used by individual updates and bulk actions. Invalid transitions and completion with open blockers are rejected with an explanatory response. Reopening a completed task moves it to In Progress. |
+| 5 | Assignment | Done | Multiple member assignments per task. Removing a project member also removes their assignments and records the change. Includes a My Tasks view. |
+| 6 | Search and filtering | Done | Search, filtering by project, status, assignee, priority and overdue status, sorting, and pagination with total counts. |
+| 7 | Bulk actions | Done | Bulk status changes, adding/removing assignees and setting due dates. Results report individual successes and rejections. Filtered tasks can be exported to CSV with formula-injection protection. |
+| 8 | Dashboard | Done | Open, overdue, due-this-week and completed-this-week metrics; task breakdowns by status and assignee; and an eight-week completion chart. The week runs Monday to Sunday. |
+| 9 | Immutable history | Done | Records task creation, field changes with old and new values, the acting user, assignments and comments. Database triggers prevent history edits and deletions. |
+| 10 | Overdue alerts | Done | Overdue task alerts with a badge and alerts page. Users can dismiss their own alerts; alerts can reappear when the due date changes. Alerts are scoped to tasks assigned to the logged-in user. |
 
 ## How much time did you actually spend?
 
-**[Fill in honestly.]** Include the time you spend reading and understanding the code, testing it, deploying it, and rehearsing explanations for the follow-up call.
+**[Enter your actual total hours.]**
+
+Include time spent understanding the starter project, implementation, debugging, testing, documentation, deployment and preparation for the follow-up discussion.
 
 ## What would you do next, with another 12 hours?
 
-1. Move to Postgres so data survives restarts and the app can run more than one instance.
-2. Account management for managers (invite, deactivate, role change), and password reset.
-3. Batched queries for task serialisation and FTS for search, per the 100x analysis in `docs/schema.md`.
-4. A "select all matching" bulk option and a board view.
-5. Browser-level automated tests (the headless checks I ran by hand should be in CI).
+1. Migrate SQLite to PostgreSQL so data persists across restarts and supports multiple application instances.
+2. Add account management for managers, including invitations, deactivation, role changes and password resets.
+3. Improve query performance with batched queries and full-text search.
+4. Add a select-all-matching option for bulk operations and a Kanban-style board view.
+5. Add automated browser-level tests and integrate them into CI.
 
 ## What are you least happy with in this codebase, and why?
 
-The front end. `client/app.js` is one ~400-line file that rebuilds a whole view after each action, which loses unsaved form input (e.g. a half-typed comment if you change an assignee) and has
-no automated tests. It is easy to read and has no build step, but it will not scale past a handful more screens. The server side is the part I trust more: its rules are centralised and tested.
+The frontend is the area I would improve first. The application logic and UI are concentrated in `client/app.js`, which makes the file harder to maintain as more screens and interactions are added. Re-rendering views after actions can also discard partially entered form values. I would introduce clearer component boundaries and add automated browser tests.
+
+The backend is comparatively more structured: business rules are centralized, database constraints protect data integrity, and API tests cover important operations. I would continue building on that separation while improving frontend maintainability.
