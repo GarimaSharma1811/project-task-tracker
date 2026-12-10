@@ -1,0 +1,14 @@
+# One-click free hosting on Render: a single Node web service serves both the API and the UI.
+services:
+  - type: web
+    name: task-tracker
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: DEMO_PASSWORD
+        sync: false   # set in the Render dashboard; never commit it
