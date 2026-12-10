@@ -1,84 +1,193 @@
-# Schema
+# Database Schema
 
-SQLite. Dates are stored as text: `due_date` as `YYYY-MM-DD` (a calendar date with no timezone);
-timestamps as UTC `YYYY-MM-DD HH:MM:SS`.
+## Overview
+
+The application uses SQLite through `better-sqlite3`.
+
+The database stores user accounts, sessions, projects, tasks, project memberships, task assignments, task blockers, task events, and alert dismissals.
+
+Dates are stored as text using the `YYYY-MM-DD` format. Timestamps are stored in UTC.
 
 ## Tables
 
-**users**: `id` INTEGER PK · `email` TEXT UNIQUE (NOCASE) · `name` TEXT · `password_hash` TEXT (bcrypt) ·
-`role` TEXT CHECK in (`manager`,`member`) · `created_at` TEXT
+### 1. users
 
-**sessions**: `token` TEXT PK (random 32 bytes, hex) · `user_id` FK→users (cascade) · `expires_at` TEXT
+Stores registered demo users.
 
-**projects**: `id` PK · `key` TEXT UNIQUE (e.g. `WEB`) · `name` · `description` · `owner_id` FK→users ·
-`next_number` INTEGER (per-project counter for task keys) · `archived_at` TEXT NULL · `created_at`
+- `id`: Primary key.
+- `email`: Unique email address.
+- `name`: User's display name.
+- `password_hash`: Hashed password.
+- `role`: Manager or member.
+- `created_at`: Account creation timestamp.
 
-**project_members**: `project_id` FK · `user_id` FK · PK(project_id, user_id)
+### 2. sessions
 
-**tasks**: `id` PK · `project_id` FK · `number` INTEGER (the 12 in `WEB-12`) · `title` · `description` ·
-`priority` CHECK in (low, medium, high, urgent) · `status` CHECK in (backlog, in_progress, in_review, done, blocked) ·
-`blocked_from` CHECK in (in_progress, in_review) NULL · `due_date` TEXT NULL (GLOB-checked format) ·
-`created_by` FK · `created_at` · `updated_at` · `deleted_at` NULL · UNIQUE(project_id, number) ·
-CHECK `(status='blocked') = (blocked_from IS NOT NULL)`
+Stores authenticated user sessions.
 
-**task_blockers**: `task_id` FK · `blocker_id` FK · PK(both) · CHECK `task_id <> blocker_id`
-(meaning: *task_id is blocked by blocker_id*)
+- `token`: Session token and primary key.
+- `user_id`: Foreign key referencing users.
+- `expires_at`: Session expiry timestamp.
 
-**task_assignees**: `task_id` FK · `user_id` FK · PK(both)
+### 3. projects
 
-**task_events** (the timeline): `id` PK · `task_id` FK · `actor_id` FK · `type` CHECK in (created,
-field_change, assigned, unassigned, comment) · `field` · `old_value` · `new_value` · `body` · `created_at`.
-Triggers abort any UPDATE or DELETE.
+Stores project information.
 
-**alert_dismissals**: `user_id` FK · `task_id` FK · `due_date` TEXT · `dismissed_at` · PK(user_id, task_id)
+- `id`: Primary key.
+- `key`: Unique project identifier.
+- `name`: Project name.
+- `description`: Project description.
+- `owner_id`: Foreign key referencing users.
+- `next_number`: Counter used for generating task numbers.
+- `archived_at`: Archive timestamp, nullable.
+- `created_at`: Creation timestamp.
+
+### 4. project_members
+
+Stores project membership.
+
+- `project_id`: Foreign key referencing projects.
+- `user_id`: Foreign key referencing users.
+- Composite primary key: `(project_id, user_id)`.
+
+This table implements the many-to-many relationship between users and projects.
+
+### 5. tasks
+
+Stores individual tasks.
+
+- `id`: Primary key.
+- `project_id`: Foreign key referencing projects.
+- `number`: Task number within its project.
+- `title`: Task title.
+- `description`: Task description.
+- `priority`: Low, medium, high, or urgent.
+- `status`: Backlog, in progress, in review, done, or blocked.
+- `blocked_from`: Previous status when blocked.
+- `due_date`: Optional due date.
+- `created_by`: Foreign key referencing users.
+- `created_at`: Creation timestamp.
+- `updated_at`: Last update timestamp.
+- `deleted_at`: Soft-deletion timestamp.
+
+A unique constraint on `(project_id, number)` ensures task identifiers remain unique within each project.
+
+### 6. task_blockers
+
+Stores task dependency relationships.
+
+- `task_id`: Task being blocked.
+- `blocker_id`: Task causing the block.
+- Composite primary key: `(task_id, blocker_id)`.
+
+A task cannot block itself.
+
+### 7. task_assignees
+
+Stores task assignments.
+
+- `task_id`: Foreign key referencing tasks.
+- `user_id`: Foreign key referencing users.
+- Composite primary key: `(task_id, user_id)`.
+
+This table supports multiple assignees per task.
+
+### 8. task_events
+
+Stores the permanent task timeline.
+
+- `id`: Primary key.
+- `task_id`: Foreign key referencing tasks.
+- `actor_id`: User responsible for the event.
+- `type`: Event type.
+- `field`: Field being changed, where applicable.
+- `old_value`: Previous value.
+- `new_value`: Updated value.
+- `body`: Comment or event description.
+- `created_at`: Event timestamp.
+
+Database triggers prevent updates and deletions of timeline events.
+
+### 9. alert_dismissals
+
+Stores individual alert dismissal records.
+
+- `user_id`: Foreign key referencing users.
+- `task_id`: Foreign key referencing tasks.
+- `due_date`: Due date associated with the dismissal.
+- `dismissed_at`: Dismissal timestamp.
+
+The user and task combination identifies the dismissal record.
 
 ## Relationships
 
-- One-to-many: user→sessions; project→tasks; user→projects (owner); task→events; user→events (actor).
-- Many-to-many: **users↔projects** (`project_members`), **users↔tasks** (`task_assignees`),
-  **tasks↔tasks** (`task_blockers`, a self-referencing relation), **users↔tasks for dismissals** (`alert_dismissals`).
+- Users to sessions: One-to-many.
+- Users to projects: One-to-many through project ownership.
+- Users to projects: Many-to-many through `project_members`.
+- Projects to tasks: One-to-many.
+- Tasks to users: Many-to-many through `task_assignees`.
+- Tasks to tasks: Many-to-many through `task_blockers`.
+- Tasks to events: One-to-many.
+- Users to task events: One-to-many through the event actor.
+- Users to alert dismissals: One-to-many.
+- Tasks to alert dismissals: One-to-many.
 
-## What the database enforces vs. what the application enforces
+## Database-Level Constraints
 
-**Database** (cannot be bypassed by any code path, including a future bug or a manual script):
-enum values (CHECKs), `blocked ⇔ blocked_from` consistency, unique emails/keys/(project, number),
-no self-blocking, valid date format, foreign keys, and **timeline immutability** (triggers).
+The database uses:
+- Primary keys.
+- Foreign keys.
+- Unique constraints.
+- CHECK constraints for valid values.
+- Date-format validation.
+- Transactions.
+- Triggers to protect task history.
 
-**Application** (needs context a CHECK cannot see; all in `server/lib/tasks.js`):
-role and membership permissions; the status graph and the "unfinished blockers" rule (depends on other rows);
-"assignees must be project members" (a cross-table rule that could be a composite FK, but then removing a
-member would need cascading logic that also writes timeline events, which only the app can do);
-same-project blockers and cycle detection; archived-project read-only.
+## Application-Level Validation
 
-The line: a rule goes in the database when it is a property of a single row or an unconditional
-invariant, and in the app when it depends on who is acting, on other rows, or has to write history as a side effect.
+Some rules require application logic because they depend on multiple records or the identity of the current user.
 
-## Deliberate decisions in the model
+These include:
+- Manager and member permissions.
+- Project membership checks.
+- Valid task status transitions.
+- Blocker completion requirements.
+- Assignment restrictions.
+- Blocker cycle detection.
+- Archived-project restrictions.
 
-- **Soft delete** (`tasks.deleted_at`): managers may delete tasks, but nobody may delete history. A hard
-  delete would have to remove the timeline (or orphan it), contradicting goal 9. Deleted tasks vanish from every list, but
-  their events remain.
-- **Names snapshotted in events** (`assigned`/`unassigned` store the person's name, not an id): the timeline is
-  a record of what was true then, so a later rename does not rewrite it.
-- **Denormalised**: `projects.next_number` (cheap per-project task numbers without `MAX()+1` races);
-  `tasks.updated_at` (so "sort by last update" is an index scan instead of a join over events). `blocked_from` is
-  stored rather than derived from history, so "unblock returns to where it was" is a single read.
-- **Alert dismissal stores the due date it was dismissed for.** An alert shows only if no dismissal row
-  matches the task's *current* due date. Changing the date makes the row stale, so the alert returns with no
-  extra code, trigger, or cleanup job.
-- **Completions chart is derived from the timeline** (status→done events) instead of a `completed_at` column, so
-  it cannot disagree with history. A reopened and re-finished task counts twice.
+## Important Data Modelling Decisions
 
-## What breaks first at 100x the data
+### Soft Deletion
 
-1. **SQLite as a single writer on one disk.** Fine for tens of people; at 100x concurrent users, write
-   contention and the lack of a second app instance become the limit. Move to Postgres (the queries are plain SQL;
-   the sync `better-sqlite3` calls would become async).
-2. **Search.** `LIKE '%term%'` on title/description is a table scan. Next step is FTS5 (SQLite) or `pg_trgm`/`tsvector` (Postgres).
-3. **N+1 in serialisation.** Each task in a list page runs three small queries (assignees, blockers, transitions).
-   Cheap at 20 rows per page, but should become batched `WHERE task_id IN (...)` queries.
-4. **Dashboard aggregations** scan the visible tasks and the events table. Needs the existing indexes plus
-   either a materialised daily summary or a cached result.
-5. **Sessions are checked on every request** with a DB read, and expired ones are never purged; add a cleanup
-   job and (if needed) a cache.
-6. **The unbounded timeline** per task is returned in full; paginate if a task accumulates thousands of comments.
+Tasks are marked as deleted rather than permanently removed. This preserves their associated history.
+
+### Immutable Timeline
+
+Task history is append-only. Existing events cannot be edited or deleted.
+
+### Task Numbering
+
+Each project maintains a task counter to generate unique task identifiers.
+
+### Alert Dismissals
+
+Dismissals are associated with individual users and tasks, allowing alerts to be managed independently.
+
+### Completion Statistics
+
+Dashboard completion statistics are derived from task history rather than relying solely on a separate completion counter.
+
+## Future Scalability
+
+For a larger deployment, potential improvements include:
+
+1. Moving from SQLite to PostgreSQL.
+2. Introducing full-text search.
+3. Optimising task-list queries.
+4. Batching related database queries.
+5. Adding dashboard aggregation caching.
+6. Cleaning up expired sessions.
+7. Paginating long task timelines.
+
+**Implementation note:** This document describes the intended schema. Verify exact column names, constraints, triggers, and indexes against `server/db.js` before submission.

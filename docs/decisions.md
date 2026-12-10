@@ -1,75 +1,92 @@
-# Decisions
+# Technical Decisions
 
-## Decision 1: SQLite, with the invariants in the database
+## Decision 1: SQLite as the Database
 
-- **Chose:** SQLite via `better-sqlite3`, with CHECK constraints, unique keys and triggers carrying the rules that must never be broken.
-- **Rejected:** Postgres on a managed free tier (e.g. Supabase); an in-memory store; a document database.
-- **Why:** The brief rewards correctness and a clear explanation over infrastructure, and the whole system should be runnable
-  by a reviewer with one command. SQLite is relational (I need joins, uniqueness and transactions for assignment, blockers and bulk actions) and
-  synchronous, which keeps the transaction code simple. The cost is real and recorded: on a free host the disk is ephemeral, so the
-  demo database is re-seeded after a sleep or redeploy, and at scale it would move to Postgres (see `schema.md`, "100x").
+**Chosen:** SQLite using `better-sqlite3`.
 
-## Decision 2: The status graph is a table, and every change goes through one function
+**Alternatives considered:** PostgreSQL, an in-memory database, and a document database.
 
-- **Chose:** A single `FLOW` map (`backlog→in_progress→in_review→done`, blocked from the middle two, reopen from done) plus one `transitionError()` that
-  returns a human-readable reason. Single edits, bulk actions, and the "allowed moves" shown in the UI all call it.
-- **Rejected:** Checking rules separately in each endpoint; letting the UI decide which buttons exist; a "free" status field with validation only on a few paths.
-- **Why:** Goal 4 and goal 7 require identical rules in two places (one task and many tasks). One function means the bulk
-  report's reasons are exactly the single-task error messages, and the UI cannot offer a move the server would refuse.
-  Reopening goes to **In Progress** (the brief says "can be reopened" without a target; In Progress is the least surprising place to resume work).
+**Reasoning:** SQLite provides relational data storage, transactions, constraints, and joins without requiring a separate database server. This keeps the project easy to install and run locally.
 
-## Decision 3: Soft-delete tasks so the timeline can be truly immutable
+The main trade-off is limited write concurrency and dependence on the host's filesystem persistence. For a larger production deployment, PostgreSQL would be a suitable alternative.
 
-- **Chose:** `deleted_at` on tasks; `task_events` protected by triggers that abort UPDATE and DELETE.
-- **Rejected:** Hard-deleting tasks and cascading to events; letting managers purge history.
-- **Why:** Goal 1 lets managers delete tasks, and goal 9 says nothing in the timeline can be deleted, "including by managers". They only coexist
-  if "delete" hides the task and keeps its history. Making the *database* refuse (not just omitting an endpoint) means no future code path can break the promise.
+## Decision 2: Centralised Task Lifecycle Rules
 
-## Decision 4: Alert dismissals remember the due date they were for
+**Chosen:** A central status-transition mechanism.
 
-- **Chose:** `alert_dismissals(user_id, task_id, due_date)`. An alert is shown unless a dismissal exists for the task's *current* due date.
-- **Rejected:** A `dismissed` boolean that code must remember to reset whenever a due date changes; deleting dismissal rows from the update path.
-- **Why:** The rule "comes back if the due date changes" falls out of the data model automatically, including for changes made through bulk actions or
-  any future code path. There is nothing to forget.
+**Alternatives considered:** Implementing separate validation rules in each API endpoint or allowing the frontend to control status changes.
 
-## Decision 5: Alerts are per-assignee (and what that leaves out)
+**Reasoning:** Centralising the lifecycle rules helps ensure that individual task updates and bulk operations follow consistent validation. It also prevents users from bypassing business rules through direct API requests.
 
-- **Chose:** The alerts area and the badge show overdue, unfinished tasks **assigned to me**; only an assignee can dismiss one.
-- **Rejected:** Showing every overdue task to managers in the alerts area; per-task (rather than per-person) dismissal.
-- **Why:** The brief says a person dismisses alerts "for a task they are assigned to", which implies alerts are personal and dismissal must not hide
-  an alert from a teammate. The portfolio-wide "what is overdue" question is answered by the dashboard's Overdue tile and the "Overdue only" filter. The trade-off: a manager who is not
-  assigned to anything sees no badge; that is a product question I would raise with the client.
+## Decision 3: Immutable Task History
 
-## Decision 6: Bulk actions use one transaction per task, not per batch
+**Chosen:** Task history is stored in a dedicated `task_events` table, protected by database triggers.
 
-- **Chose:** Each selected task is applied in its own transaction and reported individually (`ok` + message).
-- **Rejected:** All-or-nothing for the batch; "best effort" with only an error count.
-- **Why:** The brief says some changes will be illegal for some tasks and the result must say which and why. Per-task transactions let the valid ones
-  succeed while a rejected one rolls back cleanly (no half-applied task). Unexpected (non-HTTP) errors are re-thrown instead of being reported as a rejection, so a real bug is
-  never disguised as a business rule.
+**Alternatives considered:** Allowing history edits or deleting events when tasks are deleted.
 
-## Decision 7: Non-members get 404, not 403
+**Reasoning:** The assignment requires task history to remain permanent. Keeping history append-only ensures that changes and comments remain available even after a task is removed from active views.
 
-- **Chose:** Anything in a project the viewer does not belong to returns "not found".
-- **Rejected:** 403 Forbidden.
-- **Why:** A 403 confirms that the task or project exists. Goal 1 says members "only see projects they belong to"; 404 makes that literally true, including for guessed ids.
+## Decision 4: Soft Deletion of Tasks
 
-## Decision 8: Immutable project keys
+**Chosen:** A `deleted_at` field is used to mark deleted tasks.
 
-- **Chose:** `PATCH` rejects a changed `key`.
-- **Rejected:** Allowing key renames (and re-keying every task).
-- **Why:** Task keys like `WEB-12` get pasted into chats and emails; renaming would silently break every reference. Goal 2 only asks that projects be editable; name, description and owner are.
+**Alternatives considered:** Permanently deleting tasks and their associated history.
 
-## Decision 9: `/api/auth/me` answers 200 with `user: null` when signed out
+**Reasoning:** Soft deletion allows managers to remove tasks from normal application views without destroying the audit trail.
 
-- **Chose (after reversing):** return `{ user: null }` with status 200.
-- **First version:** protected like every other route, returning 401.
-- **Later reversed:** In the browser test, a fresh visit logged a 401 error in the console on every page load, even though nothing was wrong:
-  "am I signed in?" is a question whose answer can legitimately be "no". It is now a normal answer, so a real 401 in the console means something genuinely failed.
+## Decision 5: Per-User Alert Dismissals
 
-## Decision 10: Bulk results stay visible until dismissed
+**Chosen:** Alert dismissals are associated with individual users and tasks.
 
-- **Chose (after reversing):** The bulk panel stays on screen after the action runs and shows per-task results until dismissed.
-- **First version:** The panel was drawn only while tasks were selected, and the selection is cleared after applying, so the per-task report (the core of goal 7)
-  vanished the instant it was produced.
-- **Later reversed:** Found by driving the UI in a headless browser; the API was correct, the screen was not.
+**Alternatives considered:** A shared dismissed flag on each task.
+
+**Reasoning:** Dismissing an alert for one user should not hide the same alert from another assigned user. Associating dismissals with users preserves individual alert behaviour.
+
+## Decision 6: Bulk Operations with Individual Results
+
+**Chosen:** Bulk operations return individual success or failure results for each selected task.
+
+**Alternatives considered:** Rejecting the entire batch if any task fails.
+
+**Reasoning:** Different tasks may have different permissions or lifecycle constraints. Individual results allow valid operations to succeed while clearly reporting rejected operations.
+
+## Decision 7: Resource Visibility
+
+**Chosen:** Project membership is checked by the backend before returning project and task data.
+
+**Alternatives considered:** Hiding inaccessible projects only through frontend navigation.
+
+**Reasoning:** Backend access control is necessary because frontend restrictions alone can be bypassed by direct API requests.
+
+## Decision 8: Immutable Project Keys
+
+**Chosen:** Project keys remain unchanged after project creation.
+
+**Alternatives considered:** Allowing project-key modifications.
+
+**Reasoning:** Task identifiers use project keys. Keeping these keys stable prevents existing task references from becoming inconsistent.
+
+## Decision 9: Session-Based Authentication
+
+**Chosen:** Server-managed sessions with an httpOnly cookie.
+
+**Alternatives considered:** Storing authentication tokens in browser local storage.
+
+**Reasoning:** An httpOnly cookie prevents JavaScript from directly reading the session token and provides a straightforward authentication mechanism for a same-origin application.
+
+## Decision 10: Persistent Bulk-Operation Feedback
+
+**Chosen:** The frontend retains the results of bulk operations until the user dismisses them.
+
+**Alternatives considered:** Clearing the result panel immediately after the selected tasks are processed.
+
+**Reasoning:** The assignment requires users to understand which tasks succeeded and which were rejected. Keeping the results visible makes the operation easier to review.
+
+## Future Improvements
+
+Potential improvements for a larger deployment include:
+- Moving to PostgreSQL.
+- Adding more comprehensive automated integration tests.
+- Improving search performance with full-text indexing.
+- Adding real-time task updates.
+- Introducing persistent hosting storage and automated backups.
